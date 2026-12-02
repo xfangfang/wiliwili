@@ -821,7 +821,22 @@ std::string VideoView::genExtraUrlParam(int start, int end, const std::vector<st
     if (end > 0) {
         extra += fmt::format(",end={}", end);
     }
-    for (auto& audio : audios) extra += fmt::format(",audio-file=\"{}\"", audio);
+    // loadfile options are keyed by name: repeated audio-file entries lose earlier URLs.
+#ifdef _WIN32
+    constexpr char pathSeparator = ';';
+#else
+    constexpr char pathSeparator = ':';
+#endif
+    std::string audioFiles;
+    for (const auto& audio : audios) {
+        if (audio.empty()) continue;
+        if (!audioFiles.empty()) audioFiles += pathSeparator;
+        for (char c : audio) {
+            if (c == pathSeparator) audioFiles += '\\';
+            audioFiles += c;
+        }
+    }
+    if (!audioFiles.empty()) extra += fmt::format(",audio-files=\"{}\"", audioFiles);
     return extra;
 }
 
