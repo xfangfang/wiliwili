@@ -151,7 +151,6 @@ static GLuint linkProgram(GLuint s1, GLuint s2) {
 #include <borealis/platforms/switch/switch_video.hpp>
 #elif defined(BOREALIS_USE_D3D11)
 #include <borealis/platforms/driver/d3d11.hpp>
-extern std::unique_ptr<brls::D3D11Context> D3D11_CONTEXT;
 #elif defined(BOREALIS_USE_GXM)
 #include <borealis/platforms/psv/psv_video.hpp>
 #include <borealis/extern/nanovg/nanovg_gxm.h>
@@ -177,9 +176,11 @@ static void *get_proc_address(void *unused, const char *name) {
 #ifdef __SDL2__
     SDL_GL_GetCurrentContext();
     return (void *)SDL_GL_GetProcAddress(name);
-#else
+#elif defined(__GLFW__)
     glfwGetCurrentContext();
     return (void *)glfwGetProcAddress(name);
+#else
+    return (void *)eglGetProcAddress(name);
 #endif
 }
 #endif
@@ -431,7 +432,8 @@ void MPVCore::init() {
                               {MPV_RENDER_PARAM_ADVANCED_CONTROL, &advanced_control},
                               {MPV_RENDER_PARAM_INVALID, nullptr}};
 #elif defined(BOREALIS_USE_D3D11)
-    mpv_d3d11_init_params init_params{.device = D3D11_CONTEXT->getDevice()};
+    auto *d3dRender = dynamic_cast<brls::D3D11Render *>(brls::Application::getPlatform()->getVideoContext()->getRender());
+    mpv_d3d11_init_params init_params{.device = d3dRender->getDevice()};
     mpv_render_param params[]{
         {MPV_RENDER_PARAM_API_TYPE, const_cast<char *>(MPV_RENDER_API_TYPE_D3D11)},
         {MPV_RENDER_PARAM_D3D11_INIT_PARAMS, &init_params},
@@ -495,9 +497,6 @@ void MPVCore::init() {
         mpvTerminateDestroy(mpv);
         brls::fatal("failed to initialize mpv GL context");
     }
-#ifdef BOREALIS_USE_D3D11
-    wiliwili::initCrashDump();
-#endif
     brls::Logger::info("MPV Version: {}", mpvGetPropertyString(mpv, "mpv-version"));
     brls::Logger::info("FFMPEG Version: {}", mpvGetPropertyString(mpv, "ffmpeg-version"));
     command_async("set", "audio-client-name", APPVersion::getPackageName());
@@ -562,9 +561,10 @@ void MPVCore::clean() {
 #ifdef BOREALIS_USE_D3D11
     // mpv 销毁时会对共享的 device context 调用 ClearState()，清空 render target 与 viewport。
     // 重新绑定 render target，并恢复 viewport（否则要等窗口 resize 才恢复）。
-    D3D11_CONTEXT->beginFrame();
+    auto *d3dRender = dynamic_cast<brls::D3D11Render *>(brls::Application::getPlatform()->getVideoContext()->getRender());
+    d3dRender->beginFrame();
     ID3D11DeviceContext *ctx = nullptr;
-    D3D11_CONTEXT->getDevice()->GetImmediateContext(&ctx);
+    d3dRender->getDevice()->GetImmediateContext(&ctx);
     if (ctx) {
         D3D11_VIEWPORT vp = {0, 0, (float)brls::Application::windowWidth,
             (float)brls::Application::windowHeight, 0, 1};
@@ -837,22 +837,25 @@ void MPVCore::draw(brls::Rect area, float alpha) {
     // 只在非透明时绘制视频，可以避免退出页面时视频画面残留
     if (alpha >= 1) {
 #ifdef BOREALIS_USE_D3D11
-        ID3D11Texture2D *tex = nullptr;
-        auto swapChain = D3D11_CONTEXT->getSwapChain();
-        swapChain->GetBuffer(0, IID_PPV_ARGS(&tex));
-        mpv_fbo.tex = tex;
+        auto *d3dRender = dynamic_cast<brls::D3D11Render *>(brls::Application::getPlatform()->getVideoContext()->getRender());
+        mpv_fbo.tex = d3dRender->getBackBuffer();
 #elif defined(BOREALIS_USE_DEKO3D)
         static auto videoContext = (brls::SwitchVideoContext *)brls::Application::getPlatform()->getVideoContext();
+        // Per-slot fence pair: a shared pair mis-binds cross-queue fences and can error the mpv queue.
+        int slot = videoContext->getImageSlot();
+        if (slot < 0 || slot >= 2) slot = 0;
         mpv_fbo.tex              = videoContext->getFramebuffer();
-        videoContext->queueSignalFence(&readyFence);
+        mpv_fbo.ready_fence      = &this->readyFences[slot];
+        mpv_fbo.done_fence       = &this->doneFences[slot];
+        videoContext->queueSignalFence(mpv_fbo.ready_fence);
         videoContext->queueFlush();
 #endif
         mpvRenderContextRender(this->mpv_context, mpv_params);
 #ifdef BOREALIS_USE_DEKO3D
-        videoContext->queueWaitFence(&doneFence);
+        // done_fence is signalled on mpv's own queue, so wait it on the CPU side.
+        if (mpv_fbo.done_fence) dkFenceWait(mpv_fbo.done_fence, -1);
 #elif defined(BOREALIS_USE_D3D11)
-        tex->Release();
-        D3D11_CONTEXT->beginFrame();
+        d3dRender->beginFrame();
 #else
         glBindFramebuffer(GL_FRAMEBUFFER, default_framebuffer);
         glViewport(0, 0, brls::Application::windowWidth, brls::Application::windowHeight);

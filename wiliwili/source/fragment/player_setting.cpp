@@ -242,7 +242,7 @@ void PlayerSetting::setupCommonSetting() {
                         [](bool value) {
                             ProgramConfig::instance().setSettingItem(SettingItem::FULLSCREEN, value);
                             // 更新设置
-                            VideoContext::FULLSCREEN = value;
+                            brls::VideoContext::FULLSCREEN = value;
                             // 设置当前状态
                             brls::Application::getPlatform()->getVideoContext()->fullScreen(value);
                             GA("player_setting", {{"fullscreen", value ? "true" : "false"}});

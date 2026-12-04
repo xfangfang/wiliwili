@@ -266,6 +266,24 @@ jobs:
         with:
           name: ${{ needs.version.outputs.DIST_NRO }}-${{ matrix.driver }}
           path: "cmake-build-switch/wiliwili.nro"
+  
+  build-switch2:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Build Nro
+        run: |
+          docker run --rm -v $(pwd):/data devkitpro/devkita64:20260219 bash -c "/data/scripts/build_switch2.sh"
+
+      - name: Upload dist
+        uses: actions/upload-artifact@v6
+        with:
+          name: wiliwili-NintendoSwitch2-${{ github.run_number }}
+          path: "cmake-build-switch2/wiliwili.nro"
 
   build-ps4:
     needs: [ version ]
