@@ -79,6 +79,16 @@ public:
     /// 切换番剧分集
     void changeEpisode(const bilibili::SeasonEpisodeResult& i);
 
+    // Rotation is temporary (not saved): mpv's video-rotate is a sticky
+    // per-instance option on the singleton MPVCore, so it would otherwise
+    // carry over to the next video. Reset it to 0 on every video change.
+    // Deliberately NOT called from requestVideoUrl /
+    // requestSeasonVideoUrl / updateVideoLink: quality switches re-request
+    // the URL for the same cid and must keep the rotation.
+    // Defined on VideoDetail (the presenter base of BasePlayerActivity)
+    // so requestVideoInfo/changeEpisode can call it as well.
+    void resetRotation();
+
     /// 获取Up主的其他视频: pn 为0 自动获取下一页
     void requestUploadedVideos(uint64_t mid, int pn = 0, int ps = 10);
 

@@ -500,6 +500,9 @@ void PlayerActivity::onIndexChange(size_t index) {
     // 允许加载历史记录
     this->setProgress(0);
     this->video->setLastPlayedPosition(VideoView::POSITION_UNDEFINED);
+    // 换分P是换视频：旋转不带到下一个分P；同一分P内切画质走
+    // updateVideoLink，不经过这里，角度保持不变。
+    this->resetRotation();
     // 请求视频链接
     this->requestVideoUrl(videoDetailResult.bvid, videoDetailPage.cid);
 }

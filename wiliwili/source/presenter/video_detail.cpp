@@ -168,10 +168,24 @@ void VideoDetail::requestSeasonStatue(uint64_t seasonID) {
         });
 }
 
+/// 旋转是临时设置：只对当前视频生效，切到其他视频恢复 0 度。
+/// video-rotate 不写进任何持久化配置，但它是 MPVCore 单例上的粘性
+/// 运行时选项，换视频不复位就会带到下一个视频；为 0 时不发命令、
+/// 不打日志，避免每次换视频刷日志。
+void VideoDetail::resetRotation() {
+    auto& core = MPVCore::instance();
+    if (core.getInt("video-rotate") != 0) {
+        core.command_async("set", "video-rotate", 0);
+        brls::Logger::debug("rotate: reset to 0 on video switch");
+    }
+}
+
 /// 获取视频信息：标题、作者、简介、分P等
 void VideoDetail::requestVideoInfo(const std::string& bvid) {
     // 重置MPV
     MPVCore::instance().reset();
+    // New video: rotation is temporary and does not carry over.
+    resetRotation();
 
     ASYNC_RETAIN
     brls::Logger::debug("请求视频信息: {}", bvid);
@@ -383,6 +397,8 @@ void VideoDetail::changeEpisode(const bilibili::SeasonEpisodeResult& i) {
 
     // 重置MPV
     MPVCore::instance().reset();
+    // New episode: rotation is temporary and does not carry over.
+    resetRotation();
 
     this->onSeasonEpisodeInfo(i);
     this->requestSeasonVideoUrl(i.bvid, i.cid);
