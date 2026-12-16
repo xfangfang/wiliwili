@@ -349,6 +349,7 @@
     "speed": "Speed",
     "replay": "Replay",
     "current_speed": "Current speed {}",
+    "audio_failed": "Audio failed to load. Switch the video format to FLV/MP4 in Settings and try again.",
     "not_follow": "Cancel following?",
     "coin": {
       "title": "Coin",

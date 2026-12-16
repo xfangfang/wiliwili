@@ -349,6 +349,7 @@
     "speed": "속도",
     "replay": "다시 보기",
     "current_speed": "현재 속도 {}",
+    "audio_failed": "오디오를 불러오지 못했습니다. 설정에서 비디오 형식을 FLV/MP4로 전환한 후 다시 시도하세요.",
     "not_follow": "팔로우를 취소하겠습니까?",
     "coin": {
       "title": "코인",

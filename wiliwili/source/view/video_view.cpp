@@ -821,7 +821,7 @@ std::string VideoView::genExtraUrlParam(int start, int end, const std::vector<st
     if (end > 0) {
         extra += fmt::format(",end={}", end);
     }
-    for (auto& audio : audios) extra += fmt::format(",audio-file=\"{}\"", audio);
+    if (!audios.empty()) extra += fmt::format(",audio-file=\"{}\"", audios.front());
     return extra;
 }
 
@@ -835,6 +835,7 @@ void VideoView::setUrl(const std::string& url, int start, int end, const std::st
 
 void VideoView::setUrl(const std::string& url, int start, int end, const std::vector<std::string>& audios) {
     mpvCore->setUrl(url, genExtraUrlParam(start, end, audios));
+    mpvCore->setAudioCandidates(audios);
 }
 
 void VideoView::setBackupUrl(const std::string& url, int start, int end, const std::string& audio) {

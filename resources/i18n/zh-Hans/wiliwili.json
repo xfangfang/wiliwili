@@ -349,6 +349,7 @@
     "speed": "倍速",
     "replay": "重播",
     "current_speed": "{} 倍速播放中",
+    "audio_failed": "音频加载失败。可在设置中将视频格式切换为 FLV/MP4 后重试",
     "not_follow": "取消关注?",
     "coin": {
       "title": "投币",
