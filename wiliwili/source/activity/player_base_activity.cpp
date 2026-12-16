@@ -12,6 +12,7 @@
 #include "fragment/player_collection.hpp"
 #include "fragment/player_coin.hpp"
 #include "fragment/player_single_comment.hpp"
+#include "utils/cdn_order.hpp"
 #include "utils/config_helper.hpp"
 #include "utils/dialog_helper.hpp"
 #include "utils/number_helper.hpp"
@@ -684,12 +685,17 @@ void BasePlayerActivity::onVideoPlayUrl(const bilibili::VideoUrlResult& result) 
             brls::Logger::debug("Dash quality: {}; video: {}; audio: {}", videoUrlResult.quality, v.codecid, a.id);
         }
 
-        // 给播放器设置链接
-        this->video->setUrl(v.base_url, start, end, audios);
+        // 给播放器设置链接，优先使用更稳定的 CDN 节点
+        std::vector<std::string> videos;
+        videos.emplace_back(v.base_url);
+        videos.insert(videos.end(), v.backup_url.begin(), v.backup_url.end());
+        videos = wiliwili::preferStableCdn(videos);
+        audios = wiliwili::preferStableCdn(audios);
+        this->video->setUrl(videos[0], start, end, audios);
 
         // 设置备份视频链接
-        for (const auto& backup_url : v.backup_url) {
-            this->video->setBackupUrl(backup_url, start, end, audios);
+        for (size_t i = 1; i < videos.size(); i++) {
+            this->video->setBackupUrl(videos[i], start, end, audios);
         }
     } else {
         // flv
