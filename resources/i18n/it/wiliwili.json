@@ -349,6 +349,7 @@
     "speed": "Velocità",
     "replay": "Ripeti",
     "current_speed": "Velocità corrente: {0}",
+    "audio_failed": "Impossibile caricare l'audio. Cambia il formato video in FLV/MP4 nelle Impostazioni e riprova.",
     "not_follow": "Smettere di seguire?",
     "coin": {
       "title": "Monete",

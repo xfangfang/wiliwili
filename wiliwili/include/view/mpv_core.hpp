@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <deque>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 #include <string>
@@ -57,6 +59,7 @@ struct GLShader {
 #endif
 #endif
 
+#include "utils/audio_failover.hpp"
 #include "utils/event_helper.hpp"
 
 #ifdef MPV_BUNDLE_DLL
@@ -171,6 +174,8 @@ public:
      * @param method 行为，默认为替换当前视频，详情见 mpv 文档
      */
     void setUrl(const std::string &url, const std::string &extra = "", const std::string &method = "replace");
+
+    void setAudioCandidates(const std::vector<std::string>& urls);
 
     /**
      * 设置备用链接（可多次调用）
@@ -484,6 +489,16 @@ private:
 
     // MPV 内部事件，传递内容为: 事件类型
     MPVEvent mpvCoreEvent;
+
+    wiliwili::AudioStallDetector audioStallDetector;
+    std::deque<std::string> audioCandidates;
+    bool expectsAudio           = false;
+    bool audioFailedHintShown   = false;
+    bool video_paused_for_cache = false;
+    std::optional<double> audio_pts;
+
+    void failoverAudio();
+    void showAudioFailedHint();
 
     // 当前软件是否在前台的回调
     brls::Event<bool>::Subscription focusSubscription;
