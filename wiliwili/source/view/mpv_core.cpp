@@ -15,6 +15,9 @@
 #include "view/mpv_core.hpp"
 
 #ifdef MPV_BUNDLE_DLL
+// Enlarge our TLS block so memory-loaded libmpv can reuse our static TLS index (see RegisterTLS).
+alignas(16) __thread unsigned char gMemoryDllTlsBlock[256];
+
 mpvSetOptionStringFunc mpvSetOptionString;
 mpvObservePropertyFunc mpvObserveProperty;
 mpvCreateFunc mpvCreate;
@@ -265,7 +268,10 @@ void initMpvProc(Module dll, fnGetProcAddress pGetProcAddress) {
 
 MPVCore::MPVCore() {
 #if defined(MPV_BUNDLE_DLL)
-    HMODULE hMpv = ::LoadLibraryW(L"libmpv-2.dll");
+    // Keep the TLS block alive, RegisterTLS depends on its size.
+    (void)gMemoryDllTlsBlock;
+
+    HMODULE hMpv = ::LoadLibraryExW(L"libmpv-2.dll", nullptr, LOAD_LIBRARY_SEARCH_APPLICATION_DIR);
     if (!hMpv) {
         HRSRC hSrc   = ::FindResource(nullptr, "MPV", RT_RCDATA);
         HGLOBAL hRes = ::LoadResource(nullptr, hSrc);
