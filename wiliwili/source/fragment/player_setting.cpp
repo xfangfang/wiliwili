@@ -240,11 +240,7 @@ void PlayerSetting::setupCommonSetting() {
 #ifdef ALLOW_FULLSCREEN
     btnFullscreen->init("wiliwili/setting/app/others/fullscreen"_i18n, conf.getBoolOption(SettingItem::FULLSCREEN),
                         [](bool value) {
-                            ProgramConfig::instance().setSettingItem(SettingItem::FULLSCREEN, value);
-                            // 更新设置
-                            VideoContext::FULLSCREEN = value;
-                            // 设置当前状态
-                            brls::Application::getPlatform()->getVideoContext()->fullScreen(value);
+                            ProgramConfig::instance().setWindowFullscreen(value, true);
                             GA("player_setting", {{"fullscreen", value ? "true" : "false"}});
                         });
 

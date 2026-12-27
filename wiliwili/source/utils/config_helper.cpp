@@ -463,7 +463,7 @@ void ProgramConfig::loadHomeWindowState() {
     brls::Logger::info("Load window state: {}x{},{}x{}", hWidth, hHeight, hXPos, hYPos);
 }
 
-void ProgramConfig::saveHomeWindowState() {
+void ProgramConfig::saveHomeWindowState(bool persist) {
     if (std::isnan(VideoContext::posX) || std::isnan(VideoContext::posY)) return;
     if (VideoContext::FULLSCREEN) return;
     auto videoContext = brls::Application::getPlatform()->getVideoContext();
@@ -477,7 +477,8 @@ void ProgramConfig::saveHomeWindowState() {
     if (width == 0) width = brls::Application::ORIGINAL_WINDOW_WIDTH;
     if (height == 0) height = brls::Application::ORIGINAL_WINDOW_HEIGHT;
     brls::Logger::info("Save window state: {},{}x{},{}x{}", monitor, width, height, xPos, yPos);
-    setSettingItem(SettingItem::HOME_WINDOW_STATE, fmt::format("{},{}x{},{}x{}", monitor, width, height, xPos, yPos));
+    setSettingItem(SettingItem::HOME_WINDOW_STATE, fmt::format("{},{}x{},{}x{}", monitor, width, height, xPos, yPos),
+                   persist);
 }
 
 void ProgramConfig::load() {
@@ -1282,14 +1283,14 @@ void ProgramConfig::setSeasonCustomSetting(const SeasonCustomSetting& value) {
 
 void ProgramConfig::toggleFullscreen() {
     bool value = !getBoolOption(SettingItem::FULLSCREEN);
-    setSettingItem(SettingItem::FULLSCREEN, value);
-    VideoContext::FULLSCREEN = value;
-    brls::Application::getPlatform()->getVideoContext()->fullScreen(value);
+    setWindowFullscreen(value, true);
     GA("player_setting", {{"fullscreen", value ? "true" : "false"}});
 }
 
-void ProgramConfig::setWindowFullscreen(bool value) {
-    setSettingItem(SettingItem::FULLSCREEN, value, false);
+void ProgramConfig::setWindowFullscreen(bool value, bool persist) {
+    // 切换前记录窗口所在的显示器和窗口位置、大小，随全屏设置一起写入配置
+    if (value && persist) saveHomeWindowState(false);
+    setSettingItem(SettingItem::FULLSCREEN, value, persist);
     VideoContext::FULLSCREEN = value;
     brls::Application::getPlatform()->getVideoContext()->fullScreen(value);
 }
