@@ -214,7 +214,7 @@ public:
     std::string getDeviceID();
 
     void loadHomeWindowState();
-    void saveHomeWindowState();
+    void saveHomeWindowState(bool persist = true);
 
     template <typename T>
     T getSettingItem(SettingItem item, T defaultValue) {
@@ -286,7 +286,8 @@ public:
 
     void toggleFullscreen();
 
-    void setWindowFullscreen(bool value);
+    // 播放时联动切换全屏，默认不写入配置
+    void setWindowFullscreen(bool value, bool persist = false);
 
     /**
      * 检查是否需要置顶窗口
