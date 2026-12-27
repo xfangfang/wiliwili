@@ -26,14 +26,18 @@
 #include <mpv/render_gl.h>
 #if defined(__PSV__) || defined(PS4)
 #include <GLES2/gl2.h>
+#elif defined(__SWITCH__) && defined(USE_EGL)
+#include <GLES3/gl3.h>
 #else
 #include <glad/glad.h>
 #endif
 #ifdef __SDL2__
 #include <SDL2/SDL.h>
-#else
+#elif defined(__GLFW__)
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#else
+#include <EGL/egl.h>
 #endif
 #if defined(USE_GL2)
 // 对于 OpenGL 2.0 平台，不支持独立创建 framebuffer
@@ -420,10 +424,11 @@ private:
         {MPV_RENDER_PARAM_INVALID, nullptr},
     };
 #elif defined(BOREALIS_USE_DEKO3D)
-    DkFence doneFence;
-    DkFence readyFence;
+    // Per-slot fences, else cross-queue fence mis-binding.
+    DkFence readyFences[2]{};
+    DkFence doneFences[2]{};
     mpv_deko3d_fbo mpv_fbo{
-        nullptr, &readyFence, &doneFence, 1280, 720, DkImageFormat_RGBA8_Unorm,
+        nullptr, nullptr, nullptr, 1280, 720, DkImageFormat_RGBA8_Unorm,
     };
     mpv_render_param mpv_params[3] = {
         {MPV_RENDER_PARAM_DEKO3D_FBO, &mpv_fbo},

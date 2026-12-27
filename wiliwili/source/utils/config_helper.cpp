@@ -454,24 +454,24 @@ void ProgramConfig::loadHomeWindowState() {
     if (hWidth < minWidth) hWidth = minWidth;
     if (hHeight < minHeight) hHeight = minHeight;
 
-    VideoContext::sizeH        = hHeight;
-    VideoContext::sizeW        = hWidth;
-    VideoContext::posX         = (float)hXPos;
-    VideoContext::posY         = (float)hYPos;
-    VideoContext::monitorIndex = monitor;
+    brls::VideoContext::sizeH        = hHeight;
+    brls::VideoContext::sizeW        = hWidth;
+    brls::VideoContext::posX         = (float)hXPos;
+    brls::VideoContext::posY         = (float)hYPos;
+    brls::VideoContext::monitorIndex = monitor;
 
     brls::Logger::info("Load window state: {}x{},{}x{}", hWidth, hHeight, hXPos, hYPos);
 }
 
 void ProgramConfig::saveHomeWindowState() {
-    if (std::isnan(VideoContext::posX) || std::isnan(VideoContext::posY)) return;
-    if (VideoContext::FULLSCREEN) return;
+    if (std::isnan(brls::VideoContext::posX) || std::isnan(brls::VideoContext::posY)) return;
+    if (brls::VideoContext::FULLSCREEN) return;
     auto videoContext = brls::Application::getPlatform()->getVideoContext();
 
-    uint32_t width  = VideoContext::sizeW;
-    uint32_t height = VideoContext::sizeH;
-    int xPos        = VideoContext::posX;
-    int yPos        = VideoContext::posY;
+    uint32_t width  = brls::VideoContext::sizeW;
+    uint32_t height = brls::VideoContext::sizeH;
+    int xPos        = brls::VideoContext::posX;
+    int yPos        = brls::VideoContext::posY;
 
     int monitor = videoContext->getCurrentMonitorIndex();
     if (width == 0) width = brls::Application::ORIGINAL_WINDOW_WIDTH;
@@ -623,7 +623,7 @@ void ProgramConfig::load() {
     brls::Application::setFPSStatus(!getBoolOption(SettingItem::HIDE_FPS));
 
     // 初始化是否全屏，必须在创建窗口前设置此值
-    VideoContext::FULLSCREEN = getBoolOption(SettingItem::FULLSCREEN);
+    brls::VideoContext::FULLSCREEN = getBoolOption(SettingItem::FULLSCREEN);
 
     // 初始化是否上传历史记录
     VideoDetail::REPORT_HISTORY = getBoolOption(SettingItem::HISTORY_REPORT);
@@ -700,7 +700,7 @@ void ProgramConfig::load() {
     // 初始化FPS限制
     int limitedFPS = getSettingItem(SettingItem::LIMITED_FPS, 0);
     brls::Application::setLimitedFPS(limitedFPS);
-    VideoContext::swapInterval = limitedFPS == 0 ? getSettingItem(SettingItem::SWAP_INTERVAL, 1) : 0;
+    brls::VideoContext::swapInterval = limitedFPS == 0 ? getSettingItem(SettingItem::SWAP_INTERVAL, 1) : 0;
 
     // 初始化进入闲置状态需要的时间 (ms);
     int deactivatedTime = getSettingItem(SettingItem::DEACTIVATED_TIME, 0);
@@ -1283,13 +1283,13 @@ void ProgramConfig::setSeasonCustomSetting(const SeasonCustomSetting& value) {
 void ProgramConfig::toggleFullscreen() {
     bool value = !getBoolOption(SettingItem::FULLSCREEN);
     setSettingItem(SettingItem::FULLSCREEN, value);
-    VideoContext::FULLSCREEN = value;
+    brls::VideoContext::FULLSCREEN = value;
     brls::Application::getPlatform()->getVideoContext()->fullScreen(value);
     GA("player_setting", {{"fullscreen", value ? "true" : "false"}});
 }
 
 void ProgramConfig::setWindowFullscreen(bool value) {
     setSettingItem(SettingItem::FULLSCREEN, value, false);
-    VideoContext::FULLSCREEN = value;
+    brls::VideoContext::FULLSCREEN = value;
     brls::Application::getPlatform()->getVideoContext()->fullScreen(value);
 }

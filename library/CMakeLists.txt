@@ -31,6 +31,8 @@ endif ()
 if (PLATFORM_PS4)
     list(APPEND APP_PLATFORM_LIB SceNet mbedcrypto mbedtls mbedx509)
     set(APP_PLATFORM_LIB ${APP_PLATFORM_LIB} PARENT_SCOPE)
+elseif (PLATFORM_SWITCH)
+    set(__SWITCH__ ON)
 endif ()
 
 # add libopencc
