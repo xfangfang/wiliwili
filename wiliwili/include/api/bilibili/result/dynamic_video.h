@@ -5,6 +5,7 @@
 #pragma once
 
 #include "bilibili/util/json.hpp"
+#include <stdexcept>
 #include "user_result.h"
 #include "home_result.h"
 #include "dynamic_article.h"
@@ -63,12 +64,28 @@ inline void from_json(const nlohmann::json& nlohmann_json_j, DynamicListResultWr
 
 class DynamicUpResult {
 public:
-    bool has_update;
+    bool has_update{};
     std::string face;
     std::string uname;
-    uint64_t mid;
+    uint64_t mid{};
 };
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(DynamicUpResult, has_update, face, uname, mid);
+inline void from_json(const nlohmann::json& value, DynamicUpResult& result) {
+    result.has_update = value.value("has_update", false);
+    result.face = value.value("face", std::string{});
+    result.uname = value.value("uname", std::string{});
+    const auto& mid = value.at("mid");
+    if (mid.is_string()) {
+        const auto text = mid.get<std::string>();
+        size_t end = 0;
+        result.mid = std::stoull(text, &end);
+        if (end != text.size()) throw std::invalid_argument("invalid dynamic UP mid");
+    } else if (mid.is_number_unsigned() || (mid.is_number_integer() && mid.get<int64_t>() >= 0)) {
+        result.mid = mid.get<uint64_t>();
+    } else {
+        throw std::invalid_argument("invalid dynamic UP mid type");
+    }
+    if (result.mid == 0) throw std::invalid_argument("empty dynamic UP mid");
+}
 
 typedef std::vector<DynamicUpResult> DynamicUpListResult;
 
@@ -78,7 +95,13 @@ public:
 };
 inline void from_json(const nlohmann::json& nlohmann_json_j, DynamicUpListResultWrapper& nlohmann_json_t) {
     if (nlohmann_json_j.contains("items") && nlohmann_json_j.at("items").is_array()) {
-        nlohmann_json_j.at("items").get_to(nlohmann_json_t.items);
+        for (const auto& item : nlohmann_json_j.at("items")) {
+            try {
+                nlohmann_json_t.items.push_back(item.get<DynamicUpResult>());
+            } catch (const std::exception&) {
+                // One malformed account must not hide the rest of the followed UP list.
+            }
+        }
     }
 }
 };  // namespace bilibili
