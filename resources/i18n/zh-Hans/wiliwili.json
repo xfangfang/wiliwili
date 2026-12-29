@@ -1,5 +1,6 @@
 {
   "title": "喴哩喴哩",
+  "profiles": {"title": "谁来游玩", "guest": "本地账户", "hint": "选择这台 Switch 的本地账户。每个账户在本软件中自动对应一个本地档案，Bilibili 登录随账户独立保存。", "last": "进入上次档案", "manage": "管理档案", "new": "新建档案", "rename": "重命名", "delete": "删除", "confirm_delete": "删除此档案及其登录数据？", "created_restart": "档案已创建，重启后可选择。", "signed_in": "已登录", "not_signed_in": "未登录", "first_entry": "首次进入时自动创建本地档案"},
   "github": "https://github.com/xfangfang/wiliwili",
   "github_release": "https://github.com/xfangfang/wiliwili/releases/latest",
   "setting": {

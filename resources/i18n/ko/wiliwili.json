@@ -1,5 +1,6 @@
 {
   "title": "wiliwili",
+  "profiles": {"title": "누가 플레이할까요?", "guest": "로컬 계정", "hint": "이 Switch의 로컬 계정을 선택하세요. 각 계정은 이 앱의 로컬 프로필 하나에 자동으로 대응하며, Bilibili 로그인은 프로필마다 저장됩니다.", "last": "마지막 프로필", "manage": "프로필 관리", "new": "새 프로필", "rename": "이름 변경", "delete": "삭제", "confirm_delete": "프로필과 로그인 정보를 삭제할까요?", "created_restart": "프로필을 만들었습니다. 다시 시작한 뒤 선택하세요.", "signed_in": "로그인됨", "not_signed_in": "로그인하지 않음", "first_entry": "처음 들어갈 때 로컬 프로필을 자동으로 만듭니다"},
   "github": "https://github.com/xfangfang/wiliwili",
   "github_release": "https://github.com/xfangfang/wiliwili/releases/latest",
   "setting": {

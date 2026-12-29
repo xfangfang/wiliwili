@@ -190,6 +190,14 @@ typedef struct ProgramOption {
     size_t defaultOption;
 } ProgramOption;
 
+struct LocalProfile {
+    std::string id;
+    std::string displayName;
+    std::string uid;
+    std::string loginName;
+    bool customName = false;
+};
+
 class ProgramConfig : public brls::Singleton<ProgramConfig> {
 public:
     ProgramConfig();
@@ -256,6 +264,25 @@ public:
 
     void init();
 
+    // bootstrap runs before the window exists; selectProfile runs exactly once afterwards.
+    void bootstrap();
+    void discoverProfiles();
+    const std::vector<LocalProfile>& getProfiles() const;
+    const std::string& getLastProfileId() const;
+    bool selectProfile(const std::string& id);
+    bool createProfile();
+    // Switch system-account entry points: each system account maps
+    // automatically to exactly one local profile in this app.
+    bool selectSystemProfile(const std::string& id, const std::string& nickname);
+    void migrateLegacyProfileToSystemAccount(const std::string& id, const std::string& nickname);
+    size_t migrateLegacyProfilesToSystemAccounts(const std::vector<LocalProfile>& accounts,
+                                                 const std::string& preferredAccountId);
+    bool renameProfile(const std::string& id, const std::string& name);
+    bool deleteProfile(const std::string& id);
+    void updateProfileIdentity(const std::string& name, uint64_t uid);
+    void clearProfileIdentity();
+    void applyWindowSettings();
+
     std::string getConfigDir();
 
     std::string getHomePath();
@@ -304,6 +331,14 @@ public:
     std::string httpProxy;
     std::string httpsProxy;
     std::unordered_set<uint64_t> upFilter; // 此列表中的up主在推荐页面将不显示
+
+    std::vector<LocalProfile> profiles;
+    std::string lastProfileId;
+    std::string currentProfileId;
+    bool windowSettingsApplied = false;
+    void saveProfiles();
+    void initProfileHooks();
+    std::string profilePath(const std::string& id);
 
     static std::unordered_map<SettingItem, ProgramOption> SETTING_MAP;
 };

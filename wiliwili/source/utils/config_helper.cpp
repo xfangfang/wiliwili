@@ -13,7 +13,11 @@
 #endif
 
 #include <cmath>
+#include <algorithm>
+#include <cstdio>
+#include <sstream>
 #include <borealis/core/application.hpp>
+#include <borealis/core/i18n.hpp>
 #include <borealis/core/cache_helper.hpp>
 #include <borealis/core/touch/pan_gesture.hpp>
 #include <borealis/views/edit_text_dialog.hpp>
@@ -24,6 +28,7 @@
 #include "utils/thread_helper.hpp"
 #include "utils/image_helper.hpp"
 #include "utils/config_helper.hpp"
+#include "utils/switch_accounts.hpp"
 
 #include "pystring.h"
 #include "utils/crash_helper.hpp"
@@ -480,20 +485,461 @@ void ProgramConfig::saveHomeWindowState() {
     setSettingItem(SettingItem::HOME_WINDOW_STATE, fmt::format("{},{}x{},{}x{}", monitor, width, height, xPos, yPos));
 }
 
-void ProgramConfig::load() {
-    const std::string path = this->getConfigDir() + "/wiliwili_config.json";
+namespace {
 
-    std::ifstream readFile(path);
-    if (readFile) {
-        try {
-            nlohmann::json content;
-            readFile >> content;
-            readFile.close();
-            this->setProgramConfig(content.get<ProgramConfig>());
-        } catch (const std::exception& e) {
-            brls::Logger::error("ProgramConfig::load: {}", e.what());
+bool readWholeFile(const std::string& path, std::string* out) {
+    if (!out) return false;
+    out->clear();
+    std::ifstream input(path, std::ios::binary);
+    if (!input) return false;
+    std::ostringstream stream;
+    stream << input.rdbuf();
+    if (!input.good() && !input.eof()) return false;
+    *out = stream.str();
+    return true;
+}
+
+bool writeWholeFile(const std::string& path, const std::string& text) {
+    std::error_code ec;
+    const cpr::fs::path target(path);
+    if (!target.parent_path().empty()) cpr::fs::create_directories(target.parent_path(), ec);
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    if (!output) return false;
+    output.write(text.data(), static_cast<std::streamsize>(text.size()));
+    output.close();
+    return output.good();
+}
+
+// Replace a file without ever leaving the destination empty. The old file is
+// backed up first; if rename-over-existing is refused (Switch FAT), retry
+// after removing the target and finally fall back to a direct truncate write.
+bool replaceFileKeepingBackup(const std::string& path, const std::string& text,
+                              const std::string& backupPath) {
+    std::string old;
+    const bool hadOld = readWholeFile(path, &old);
+    if (hadOld) writeWholeFile(backupPath, old);
+    const std::string temporary = path + ".tmp";
+    if (!writeWholeFile(temporary, text)) return false;
+    std::error_code ec;
+    cpr::fs::rename(temporary, path, ec);
+    if (ec) {
+        ec.clear();
+        cpr::fs::remove(path, ec);
+        ec.clear();
+        cpr::fs::rename(temporary, path, ec);
+    }
+    if (ec) {
+        ec.clear();
+        if (!writeWholeFile(path, text)) {
+            if (hadOld) writeWholeFile(path, old);
+            return false;
         }
-        brls::Logger::info("Load config from: {}", path);
+        cpr::fs::remove(temporary, ec);
+        brls::Logger::warning("{} replaced by direct write after rename failed", path);
+    }
+    return true;
+}
+
+}  // namespace
+
+std::string ProgramConfig::profilePath(const std::string& id) {
+    return getConfigDir() + "/profiles/" + id + "/wiliwili_config.json";
+}
+
+const std::vector<LocalProfile>& ProgramConfig::getProfiles() const { return profiles; }
+const std::string& ProgramConfig::getLastProfileId() const { return lastProfileId; }
+
+void ProgramConfig::saveProfiles() {
+    nlohmann::json data;
+    data["lastUsed"] = lastProfileId;
+    data["profiles"] = nlohmann::json::array();
+    for (const auto& profile : profiles) {
+        data["profiles"].push_back({{"id", profile.id}, {"displayName", profile.displayName},
+                                    {"uid", profile.uid}, {"loginName", profile.loginName},
+                                    {"customName", profile.customName}});
+    }
+    const auto path = getConfigDir() + "/profiles.json";
+    if (!replaceFileKeepingBackup(path, data.dump(2), path + ".bak"))
+        brls::Logger::error("Cannot write profiles index");
+}
+
+void ProgramConfig::discoverProfiles() {
+    profiles.clear();
+    const auto indexPath = getConfigDir() + "/profiles.json";
+    std::ifstream index(indexPath);
+    bool migratedLoginNames = false;
+    if (index) {
+        try {
+            nlohmann::json data;
+            index >> data;
+            lastProfileId = data.value("lastUsed", std::string{});
+            for (const auto& item : data.at("profiles")) {
+                LocalProfile profile;
+                profile.id = item.at("id").get<std::string>();
+                if (!wiliwili::isValidProfileId(profile.id)) continue;
+                profile.displayName = item.value("displayName", std::string{});
+                profile.uid = item.value("uid", std::string{});
+                profile.loginName = item.value("loginName", std::string{});
+                profile.customName = item.value("customName", false);
+                // Older indexes stored the Bilibili username as the profile
+                // name for profiles without a custom name. Move it into the
+                // login field so the local profile keeps its own identity.
+                if (profile.loginName.empty() && !profile.uid.empty() &&
+                    !profile.customName && !profile.displayName.empty()) {
+                    profile.loginName = profile.displayName;
+                    profile.displayName.clear();
+                    migratedLoginNames = true;
+                }
+                if (cpr::fs::exists(profilePath(profile.id))) profiles.push_back(profile);
+            }
+        } catch (const std::exception& e) {
+            brls::Logger::error("Cannot read profiles index: {}", e.what());
+        }
+    }
+    // Recover any profile directory that is missing from the index. This
+    // keeps a valid logged-in config usable even if profiles.json was lost,
+    // truncated or written by an older build.
+    bool recoveredFromDisk = false;
+    {
+        std::error_code ec;
+        const cpr::fs::path profilesDir = cpr::fs::path(getConfigDir()) / "profiles";
+        if (cpr::fs::exists(profilesDir, ec) && cpr::fs::is_directory(profilesDir, ec)) {
+            for (const auto& dirEntry : cpr::fs::directory_iterator(profilesDir, ec)) {
+                if (ec) break;
+                std::error_code entryEc;
+                if (!dirEntry.is_directory(entryEc) || entryEc) continue;
+                const std::string id = dirEntry.path().filename().string();
+                if (!wiliwili::isValidProfileId(id)) continue;
+                if (std::any_of(profiles.begin(), profiles.end(),
+                                [&](const LocalProfile& profile) { return profile.id == id; }))
+                    continue;
+                if (!cpr::fs::exists(profilePath(id))) continue;
+                LocalProfile profile;
+                profile.id = id;
+                profiles.push_back(profile);
+                recoveredFromDisk = true;
+            }
+        }
+    }
+    if (recoveredFromDisk) {
+        const bool lastValid = std::any_of(profiles.begin(), profiles.end(),
+                                           [&](const LocalProfile& profile) {
+                                               return profile.id == lastProfileId;
+                                           });
+        if (!lastValid && !profiles.empty()) lastProfileId = profiles.front().id;
+        brls::Logger::warning("Recovered {} local profiles from disk index scan",
+                              profiles.size());
+    }
+    if (!profiles.empty()) {
+        if (migratedLoginNames || recoveredFromDisk) saveProfiles();
+        return;
+    }
+    if (cpr::fs::exists(indexPath)) {
+        brls::Logger::error("Profiles index contains no usable profile; leaving files untouched");
+        return;
+    }
+
+    const auto legacy = getConfigDir() + "/wiliwili_config.json";
+    if (cpr::fs::exists(legacy)) {
+        cpr::fs::create_directories(getConfigDir() + "/profiles/default");
+        if (!cpr::fs::exists(profilePath("default"))) {
+            std::ifstream input(legacy, std::ios::binary);
+            std::ofstream output(profilePath("default"), std::ios::binary);
+            output << input.rdbuf();
+            if (!input || !output) {
+                brls::Logger::error("Cannot migrate legacy config");
+                return;
+            }
+        }
+    } else if (!cpr::fs::exists(profilePath("default"))) {
+        cpr::fs::create_directories(getConfigDir() + "/profiles/default");
+        std::ofstream output(profilePath("default"));
+        output << "{}";
+        if (!output) return;
+    }
+    profiles.push_back({"default", "", "", "", false});
+    lastProfileId = "default";
+    saveProfiles();
+}
+
+bool ProgramConfig::createProfile() {
+    if (profiles.empty()) return false;
+    std::string id;
+    do { id = wiliwili::getRandomHex(16, true); }
+    while (cpr::fs::exists(getConfigDir() + "/profiles/" + id));
+    nlohmann::json data = nlohmann::json::object();
+    // Reuse the same device identifiers, without copying credentials or settings.
+    std::ifstream source(profilePath(profiles.front().id));
+    if (source) {
+        try {
+            nlohmann::json original;
+            source >> original;
+            for (const char* key : {"client", "device"})
+                if (original.contains(key) && original.at(key).is_string()) data[key] = original.at(key);
+        } catch (const std::exception&) {}
+    }
+    if (currentProfileId.size()) {
+        data["client"] = getClientID();
+        data["device"] = getDeviceID();
+    }
+    cpr::fs::create_directories(getConfigDir() + "/profiles/" + id);
+    std::ofstream output(profilePath(id));
+    output << data.dump(2);
+    output.close();
+    if (!output) return false;
+    profiles.push_back({id, "", "", "", false});
+    saveProfiles();
+    return true;
+}
+
+bool ProgramConfig::selectSystemProfile(const std::string& id, const std::string& nickname) {
+    if (!currentProfileId.empty()) return false;
+    if (!wiliwili::isValidProfileId(id)) return false;
+    auto found = std::find_if(profiles.begin(), profiles.end(), [&](const LocalProfile& p) { return p.id == id; });
+    if (found == profiles.end()) {
+        const auto path = profilePath(id);
+        if (cpr::fs::exists(path)) {
+            // Never overwrite an existing config just because the index lost
+            // its entry; keep the saved login and recover the index.
+            brls::Logger::warning("Recovering existing local profile config id={}", id);
+        } else {
+            brls::Logger::info("Creating local profile for Switch account id={}", id);
+            nlohmann::json data = nlohmann::json::object();
+            // First use of this Switch account: reuse device identifiers only.
+            // Never copy cookies, refresh tokens, settings or history.
+            for (const auto& existing : profiles) {
+                std::ifstream source(profilePath(existing.id));
+                if (!source) continue;
+                try {
+                    nlohmann::json original;
+                    source >> original;
+                    for (const char* key : {"client", "device"})
+                        if (original.contains(key) && original.at(key).is_string())
+                            data[key] = original.at(key);
+                } catch (const std::exception&) {}
+                break;
+            }
+            if (!writeWholeFile(path, data.dump(2))) return false;
+        }
+        profiles.push_back({id, nickname, "", "", true});
+        saveProfiles();
+    } else if (!nickname.empty() && (found->displayName != nickname || !found->customName)) {
+        found->displayName = nickname;
+        found->customName = true;
+        saveProfiles();
+    }
+    brls::Logger::info("Selecting local profile id={} existed={}", id, found != profiles.end());
+    return selectProfile(id);
+}
+
+void ProgramConfig::migrateLegacyProfileToSystemAccount(const std::string& id,
+                                                        const std::string& nickname) {
+    if (profiles.size() != 1 || id.rfind("nx-", 0) != 0) return;
+    const LocalProfile legacy = profiles.front();
+    if (legacy.id.rfind("nx-", 0) == 0) return;
+    if (cpr::fs::exists(profilePath(id))) return;
+    cpr::fs::create_directories(getConfigDir() + "/profiles/" + id);
+    const std::string oldPath = profilePath(legacy.id);
+    const std::string newPath = profilePath(id);
+    bool moved = std::rename(oldPath.c_str(), newPath.c_str()) == 0 && cpr::fs::exists(newPath);
+    if (!moved) {
+        std::ifstream input(oldPath, std::ios::binary);
+        std::ofstream output(newPath, std::ios::binary);
+        if (!input || !output) return;
+        output << input.rdbuf();
+        output.close();
+        if (!output || !cpr::fs::exists(newPath)) return;
+    }
+    cpr::fs::remove(getConfigDir() + "/profiles/" + legacy.id);
+    profiles[0].id = id;
+    profiles[0].displayName = nickname;
+    profiles[0].customName = true;
+    if (lastProfileId == legacy.id || lastProfileId.empty()) lastProfileId = id;
+    saveProfiles();
+}
+
+size_t ProgramConfig::migrateLegacyProfilesToSystemAccounts(
+    const std::vector<LocalProfile>& accounts, const std::string& preferredAccountId) {
+    auto isSystem = [](const std::string& id) { return id.rfind("nx-", 0) == 0; };
+    auto hasProfile = [this](const std::string& id) {
+        return std::any_of(profiles.begin(), profiles.end(),
+                           [&](const LocalProfile& profile) { return profile.id == id; });
+    };
+    auto lowerAscii = [](std::string text) {
+        for (char& ch : text) {
+            if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+        }
+        return text;
+    };
+    auto moveLegacy = [this, &isSystem](std::string oldId, const LocalProfile& account) {
+        if (isSystem(oldId) || account.id.rfind("nx-", 0) != 0) return false;
+        if (cpr::fs::exists(profilePath(account.id))) return false;
+        cpr::fs::create_directories(getConfigDir() + "/profiles/" + account.id);
+        const std::string oldPath = profilePath(oldId);
+        const std::string newPath = profilePath(account.id);
+        bool moved = std::rename(oldPath.c_str(), newPath.c_str()) == 0 && cpr::fs::exists(newPath);
+        if (!moved) {
+            std::ifstream input(oldPath, std::ios::binary);
+            std::ofstream output(newPath, std::ios::binary);
+            if (!input || !output) return false;
+            output << input.rdbuf();
+            output.close();
+            if (!output || !cpr::fs::exists(newPath)) return false;
+        }
+        cpr::fs::remove(getConfigDir() + "/profiles/" + oldId);
+        auto entry = std::find_if(profiles.begin(), profiles.end(),
+                                  [&](const LocalProfile& profile) { return profile.id == oldId; });
+        if (entry == profiles.end()) return false;
+        entry->id = account.id;
+        entry->displayName = account.displayName;
+        entry->customName = true;
+        if (lastProfileId == oldId) lastProfileId = account.id;
+        return true;
+    };
+
+    size_t movedCount = 0;
+    size_t initialLegacyCount = 0;
+    for (const auto& profile : profiles) {
+        if (!isSystem(profile.id)) ++initialLegacyCount;
+    }
+    for (const auto& account : accounts) {
+        if (account.id.rfind("nx-", 0) != 0 || hasProfile(account.id)) continue;
+        const std::string wanted = lowerAscii(account.displayName);
+        if (wanted.empty()) continue;
+        std::vector<LocalProfile*> matches;
+        for (auto& profile : profiles) {
+            if (!isSystem(profile.id) && lowerAscii(profile.displayName) == wanted)
+                matches.push_back(&profile);
+        }
+        if (matches.size() == 1 && moveLegacy(matches.front()->id, account)) ++movedCount;
+    }
+    std::vector<std::string> legacyIds;
+    for (const auto& profile : profiles) {
+        if (!isSystem(profile.id)) legacyIds.push_back(profile.id);
+    }
+    if (initialLegacyCount == 1 && legacyIds.size() == 1) {
+        const LocalProfile* target = nullptr;
+        for (const auto& account : accounts) {
+            if (account.id == preferredAccountId) {
+                target = &account;
+                break;
+            }
+        }
+        if (!target && accounts.size() == 1) target = &accounts.front();
+        if (target && !hasProfile(target->id) && moveLegacy(legacyIds.front(), *target))
+            ++movedCount;
+    }
+    if (movedCount > 0) saveProfiles();
+    return movedCount;
+}
+
+bool ProgramConfig::renameProfile(const std::string& id, const std::string& name) {
+    if (name.empty()) return false;
+    for (auto& profile : profiles) if (profile.id == id) {
+        profile.displayName = name;
+        profile.customName = true;
+        saveProfiles();
+        return true;
+    }
+    return false;
+}
+
+bool ProgramConfig::deleteProfile(const std::string& id) {
+    if (profiles.size() <= 1 || id == currentProfileId) return false;
+    auto found = std::find_if(profiles.begin(), profiles.end(), [&](const LocalProfile& p) { return p.id == id; });
+    if (found == profiles.end()) return false;
+    if (std::remove(profilePath(id).c_str()) != 0) return false;
+    cpr::fs::remove(getConfigDir() + "/profiles/" + id);
+    profiles.erase(found);
+    if (lastProfileId == id) lastProfileId = profiles.front().id;
+    saveProfiles();
+    return true;
+}
+
+void ProgramConfig::updateProfileIdentity(const std::string& name, uint64_t uid) {
+    for (auto& profile : profiles) if (profile.id == currentProfileId) {
+        const auto id = std::to_string(uid);
+        // Keep the local profile name independent from the Bilibili account.
+        // The login identity is stored separately and shown as profile state.
+        if (profile.uid == id && profile.loginName == name) break;
+        profile.uid = id;
+        profile.loginName = name;
+        saveProfiles();
+        break;
+    }
+}
+
+void ProgramConfig::clearProfileIdentity() {
+    for (auto& profile : profiles) if (profile.id == currentProfileId) {
+        if (profile.uid.empty() && profile.loginName.empty()) break;
+        profile.uid.clear();
+        profile.loginName.clear();
+        saveProfiles();
+        break;
+    }
+}
+
+bool ProgramConfig::selectProfile(const std::string& id) {
+    if (!currentProfileId.empty()) return false;
+    auto found = std::find_if(profiles.begin(), profiles.end(), [&](const LocalProfile& p) { return p.id == id; });
+    if (found == profiles.end()) return false;
+    currentProfileId = id;
+    lastProfileId = id;
+    saveProfiles();
+    load();
+    initProfileHooks();
+    applyWindowSettings();
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
+    if (brls::VideoContext::sizeW && brls::VideoContext::sizeH)
+        brls::Application::getPlatform()->setWindowSize(brls::VideoContext::sizeW, brls::VideoContext::sizeH);
+    if (brls::VideoContext::FULLSCREEN)
+        brls::Application::getPlatform()->getVideoContext()->fullScreen(true);
+#endif
+    brls::Application::setWindowSize(brls::Application::windowWidth, brls::Application::windowHeight);
+    brls::loadTranslations();
+    // HTTP cookies are process-global; initialize them only after selection.
+    Cookie diskCookie = getCookie();
+    BILI::init(diskCookie, [](const Cookie& newCookie, const std::string& token) {
+        auto& config = ProgramConfig::instance();
+        config.setCookie(newCookie);
+        config.setRefreshToken(token);
+        VideoDetail::defaultQuality = WILI_VIDEO_QUALITY_DEFAULT;
+    });
+    BILI::setProxy(httpProxy, httpsProxy);
+    BILI::setTlsVerify(getBoolOption(SettingItem::TLS_VERIFY));
+    BILI::setHttpTimeout(getSettingItem(SettingItem::HTTP_TIMEOUT, 5000));
+    BILI::setConnectionTimeout(getSettingItem(SettingItem::HTTP_CONNECTION_TIMEOUT, 0));
+    BILI::setDnsCacheTimeout(getSettingItem(SettingItem::HTTP_DNS_CACHE_TIMEOUT, WILI_DNS_CACHE_TIMEOUT));
+    return true;
+}
+
+void ProgramConfig::load() {
+    if (currentProfileId.empty()) return;
+    const std::string path = profilePath(currentProfileId);
+
+    std::string loadedFrom = path;
+    bool configLoaded = false;
+    auto tryLoadText = [&](const std::string& text, const std::string& source) {
+        try {
+            nlohmann::json content = nlohmann::json::parse(text);
+            this->setProgramConfig(content.get<ProgramConfig>());
+            configLoaded = true;
+        } catch (const std::exception& e) {
+            brls::Logger::error("ProgramConfig::load({}): {}", source, e.what());
+        }
+    };
+    std::string configText;
+    if (readWholeFile(path, &configText)) tryLoadText(configText, path);
+    if (!configLoaded && readWholeFile(path + ".bak", &configText)) {
+        loadedFrom = path + ".bak";
+        tryLoadText(configText, loadedFrom);
+    }
+    if (configLoaded) {
+        brls::Logger::info("Load config from: {} cookies={} login={}", loadedFrom,
+                           this->cookie.size(),
+                           hasLoginInfo() ? 1 : 0);
+    } else {
+        brls::Logger::warning("Local profile config missing: {}", path);
     }
 
     // 初始化代理
@@ -747,8 +1193,11 @@ void ProgramConfig::load() {
     ShortcutHelper::setVideoOsd(getSettingItem(SettingItem::SHORTCUT_VIDEO_OSD, std::string{"o"}));
     ShortcutHelper::setVideoPause(getSettingItem(SettingItem::SHORTCUT_VIDEO_PAUSE, std::string{"space"}));
 
-    // 初始化一些在创建窗口之后才能初始化的内容
-    brls::Application::getWindowCreationDoneEvent()->subscribe([this]() {
+}
+
+void ProgramConfig::applyWindowSettings() {
+    if (windowSettingsApplied) return;
+    windowSettingsApplied = true;
         // 是否交换按键
         if (getBoolOption(SettingItem::APP_SWAP_ABXY)) {
             // 对于 PSV/PS4 来说，初始化时会加载系统设置，可能在那时已经交换过按键
@@ -819,7 +1268,9 @@ void ProgramConfig::load() {
         brls::Application::getGlobalInputTypeChangeEvent()->subscribe([](auto type) {
             brls::Application::getPlatform()->getInputManager()->setPointerLock(type == brls::InputType::GAMEPAD);
         });
-    });
+}
+
+void ProgramConfig::initProfileHooks() {
 
 #ifdef IOS
 #elif defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
@@ -898,20 +1349,19 @@ int ProgramConfig::getStringOptionIndex(SettingItem item) {
 }
 
 void ProgramConfig::save() {
-    const std::string path = this->getConfigDir() + "/wiliwili_config.json";
+    if (currentProfileId.empty()) return;
+    const std::string path = profilePath(currentProfileId);
     // fs is defined in cpr/cpr.h
 #ifndef IOS
-    cpr::fs::create_directories(this->getConfigDir());
+    cpr::fs::create_directories(this->getConfigDir() + "/profiles/" + currentProfileId);
 #endif
     nlohmann::json content(*this);
-    std::ofstream writeFile(path);
-    if (!writeFile) {
+    if (!replaceFileKeepingBackup(path, content.dump(2), path + ".bak")) {
         brls::Logger::error("Cannot write config to: {}", path);
         return;
     }
-    writeFile << content.dump(2);
-    writeFile.close();
-    brls::Logger::info("Write config to: {}", path);
+    brls::Logger::info("Write config to: {} cookies={} login={}", path, this->cookie.size(),
+                       hasLoginInfo() ? 1 : 0);
 }
 
 void ProgramConfig::checkOnTop() {
@@ -1016,7 +1466,9 @@ char __attribute__((optimize("no-optimize-sibling-calls"))) *sce_strdup(const ch
 }
 #endif
 
-void ProgramConfig::init() {
+void ProgramConfig::init() { bootstrap(); }
+
+void ProgramConfig::bootstrap() {
     brls::Logger::info("wiliwili {}", APPVersion::instance().git_tag);
     wiliwili::initCrashDump();
 
@@ -1066,8 +1518,8 @@ void ProgramConfig::init() {
     // load custom theme
     this->loadCustomThemes();
 
-    // load config from disk
-    this->load();
+    // Read only the local profile index. Account data is loaded after selection.
+    this->discoverProfiles();
 
     // init custom font path
     brls::FontLoader::USER_FONT_PATH = getConfigDir() + "/font.ttf";
@@ -1100,22 +1552,6 @@ void ProgramConfig::init() {
         brls::FontLoader::USER_EMOJI_PATH = BRLS_ASSET("font/emoji.ttf");
     }
 
-    // set bilibili cookie and cookie update callback
-    Cookie diskCookie = this->getCookie();
-    BILI::init(
-        diskCookie,
-        [](const Cookie& newCookie, const std::string& token) {
-            brls::Logger::info("======== write cookies to disk");
-            ProgramConfig::instance().setCookie(newCookie);
-            ProgramConfig::instance().setRefreshToken(token);
-            // 用户重新登录后，恢复默认清晰度设置
-            VideoDetail::defaultQuality = WILI_VIDEO_QUALITY_DEFAULT;
-        });
-    BILI::setProxy(httpProxy, httpsProxy);
-    BILI::setTlsVerify(getBoolOption(SettingItem::TLS_VERIFY));
-    BILI::setHttpTimeout(getSettingItem(SettingItem::HTTP_TIMEOUT, 5000));
-    BILI::setConnectionTimeout(getSettingItem(SettingItem::HTTP_CONNECTION_TIMEOUT, 0));
-    BILI::setDnsCacheTimeout(getSettingItem(SettingItem::HTTP_DNS_CACHE_TIMEOUT, WILI_DNS_CACHE_TIMEOUT));
 }
 
 std::string ProgramConfig::getHomePath() {
