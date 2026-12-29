@@ -32,6 +32,9 @@ std::string BilibiliClient::genRandomBuvid3() {
 // This callback is called when the BilibiliClient updates the cookie
 void BilibiliClient::init(Cookies& data, std::function<void(Cookies, std::string)> callback) {
     BilibiliClient::writeCookiesCallback = std::move(callback);
+    // Cookies are process-global. Replace any previous session instead of
+    // appending duplicates when a profile is initialized.
+    HTTP::COOKIES = {false};
     for (const auto& cookie : data) {
         HTTP::COOKIES.emplace_back({cookie.first, cookie.second});
     }

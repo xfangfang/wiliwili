@@ -141,6 +141,7 @@ void MineTab::onUserNotLogin() {
 }
 
 void MineTab::onUserInfo(const bilibili::UserResult& data) {
+    ProgramConfig::instance().updateProfileIdentity(data.name, data.mid);
     boxGotoUserSpace->registerAction(
         "hints/ok"_i18n, BUTTON_A,
         [](View*) -> bool {
@@ -149,6 +150,7 @@ void MineTab::onUserInfo(const bilibili::UserResult& data) {
             });
             dialog->addButton("hints/ok"_i18n, []() {
                 ProgramConfig::instance().setCookie({});
+                ProgramConfig::instance().clearProfileIdentity();
                 brls::Application::getPlatform()->exitToHomeMode(false);
                 Application::quit();
             });

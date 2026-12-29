@@ -1,5 +1,6 @@
 {
   "title": "wiliwili",
+  "profiles": {"title": "Who's playing?", "guest": "Local account", "hint": "Choose a local account on this Switch. Each account automatically maps to one local profile in this app; Bilibili sign-in stays with that profile.", "last": "Last profile", "manage": "Manage profiles", "new": "New profile", "rename": "Rename", "delete": "Delete", "confirm_delete": "Delete this profile and its login data?", "created_restart": "Profile created. Restart to choose it.", "signed_in": "Signed in", "not_signed_in": "Not signed in", "first_entry": "A local profile is created automatically on first entry"},
   "github": "https://github.com/xfangfang/wiliwili",
   "github_release": "https://github.com/xfangfang/wiliwili/releases/latest",
   "setting": {

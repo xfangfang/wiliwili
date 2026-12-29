@@ -10,10 +10,13 @@
 */
 
 #include <borealis.hpp>
+#include <utility>
+#include <vector>
 
 #include "utils/config_helper.hpp"
 #include "utils/activity_helper.hpp"
 #include "view/mpv_core.hpp"
+#include "utils/switch_accounts.hpp"
 
 #ifdef IOS
 #include <SDL2/SDL_main.h>
@@ -33,8 +36,8 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // Load cookies and settings
-    ProgramConfig::instance().init();
+    // Initialize process resources without loading an account.
+    ProgramConfig::instance().bootstrap();
 
     // Init the app and i18n
     if (!brls::Application::init()) {
@@ -48,15 +51,16 @@ int main(int argc, char* argv[]) {
     brls::Application::createWindow("wiliwili");
     brls::Logger::info("createWindow done");
 
-    // Register custom view\theme\style
+    // Profile selection uses only built-in views.
     Register::initCustomView();
-    Register::initCustomTheme();
-    Register::initCustomStyle();
 
     brls::Application::getPlatform()->disableScreenDimming(false);
 
-    if (brls::Application::getPlatform()->isApplicationMode()) {
-        Intent::openMain();
+    auto openSelectedProfile = []() {
+        Register::initCustomTheme();
+        Register::initCustomStyle();
+        if (brls::Application::getPlatform()->isApplicationMode()) {
+            Intent::openMain();
         // Uncomment these lines to debug activities
         //        Intent::openBV("BV1Da411Y7U4");  // 弹幕防遮挡 (横屏)
         //        Intent::openBV("BV1iN4y1m7J3");  // 弹幕防遮挡 (竖屏)
@@ -84,14 +88,67 @@ int main(int argc, char* argv[]) {
         //        Intent::openCollection("2511565362"); // 测试打开收藏夹
         //        Intent::openPgcFilter("/page/home/pgc/more?type=2&index_type=2&area=2&order=2&season_status=-1&season_status=3,6"); // 影片分类索引
         //        Intent::openSetting();  //  设置页面
-    } else {
-        Intent::openHint();
-    }
+        } else {
+            Intent::openHint();
+        }
 
-    GA("open_app", {{"version", APPVersion::instance().getVersionStr()},
-                    {"language", brls::Application::getLocale()},
-                    {"window", fmt::format("{}x{}", brls::Application::windowWidth, brls::Application::windowHeight)}})
-    APPVersion::instance().checkUpdate();
+        GA("open_app", {{"version", APPVersion::instance().getVersionStr()},
+                        {"language", brls::Application::getLocale()},
+                        {"window", fmt::format("{}x{}", brls::Application::windowWidth, brls::Application::windowHeight)}})
+        APPVersion::instance().checkUpdate();
+    };
+
+    // Read the launch-preselected account before any other account-service
+    // initialization; some systems only expose it during the first init.
+    const std::string preferred = wiliwili::preferredSwitchAccountId();
+    const auto accounts = wiliwili::listSwitchAccounts();
+    if (!accounts.empty()) {
+        std::vector<LocalProfile> bindings;
+        bindings.reserve(accounts.size());
+        for (const auto& account : accounts) {
+            LocalProfile profile;
+            profile.id = account.id;
+            profile.displayName = account.nickname;
+            profile.customName = true;
+            bindings.push_back(std::move(profile));
+        }
+        ProgramConfig::instance().migrateLegacyProfilesToSystemAccounts(bindings, preferred);
+        // No in-app picker: the Switch system selected/opened account decides
+        // the local profile automatically. Use it directly after migration.
+        const wiliwili::SwitchLocalAccount* chosen = nullptr;
+        for (const auto& account : accounts) {
+            if (account.id == preferred) {
+                chosen = &account;
+                break;
+            }
+        }
+        if (!chosen) chosen = &accounts.front();
+        brls::Logger::info("Switch accounts={} preferred={} chosen={}", accounts.size(), preferred,
+                           chosen->id);
+        if (!ProgramConfig::instance().selectSystemProfile(chosen->id, chosen->nickname)) {
+            brls::Logger::error("Cannot select profile for Switch account {}", chosen->id);
+            return EXIT_FAILURE;
+        }
+        openSelectedProfile();
+    } else {
+        // Desktop / emulator without Switch account services: enter the
+        // last-used profile directly, with no in-app profile picker.
+        const auto& profiles = ProgramConfig::instance().getProfiles();
+        if (profiles.empty()) {
+            brls::Logger::error("No usable local profile");
+            return EXIT_FAILURE;
+        }
+        const std::string lastUsed = ProgramConfig::instance().getLastProfileId();
+        std::string selected = profiles.front().id;
+        for (const auto& profile : profiles) {
+            if (profile.id == lastUsed) {
+                selected = lastUsed;
+                break;
+            }
+        }
+        if (!ProgramConfig::instance().selectProfile(selected)) return EXIT_FAILURE;
+        openSelectedProfile();
+    }
 
     // Run the app
     // brls::Application::setLimitedFPS(60);
