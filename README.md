@@ -17,7 +17,7 @@
 - - -
 
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/carlchina/wiliwili)](https://github.com/carlchina/wiliwili/releases)
-![GitHub All Releases](https://img.shields.io/github/downloads/carlchina/wiliwili/total)
+![GitHub All Releases](https://img.shields.io/github/downloads/carlchina/wiliwili/total?cacheSeconds=3600)
 ![PS5](https://img.shields.io/badge/-PS5-003791?style=flat&logo=PlayStation)
 
 > 本仓库是 [xfangfang/wiliwili](https://github.com/xfangfang/wiliwili) 的 fork，专注于 PS5 平台。其他平台（Switch / PSVita / PS4 / PC）请前往上游仓库下载。
