@@ -27,7 +27,7 @@ OUT_DIR=""
 OUT_NAME=""
 COMPRESS_LEVEL="9"
 FORGE_BIN="${PS5_DUMP_FORGE:-}"
-DEFAULT_FORGE_VERSION="0.5.0"
+FORGE_VERSION="${PS5_DUMP_FORGE_VERSION:-0.7.3}"
 
 usage() {
     sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'
@@ -142,42 +142,28 @@ find_or_download_forge() {
     echo "==> [ffpfsc] ps5-dump-forge not found; downloading from GitHub releases..." >&2
     mkdir -p "${cache_dir}"
 
-    local os arch tag version
+    local os arch
     os=$(uname -s)
     arch=$(uname -m)
 
-    # Try resolving the latest release tag
-    tag=$(curl -sI https://github.com/quer3q/ps5-dump-forge/releases/latest | grep -i "^location:" | sed -E 's/.*tag\/(v?[0-9.]+).*/\1/' | tr -d '\r\n' || true)
-    if [[ -z "${tag}" ]]; then
-        tag="v${DEFAULT_FORGE_VERSION}"
-    fi
-    version="${tag#v}"
+    # Pinned version: upstream renamed its release assets after 0.5.0
+    # (bare ps5-dump-forge-cli-<version>-<os>-<arch> binaries, no archives),
+    # so resolving "latest" and guessing asset names breaks on renames.
+    local asset=""
+    case "${os}-${arch}" in
+        Linux-x86_64)          asset="ps5-dump-forge-cli-${FORGE_VERSION}-linux-x86-64" ;;
+        Linux-aarch64|Linux-arm64) asset="ps5-dump-forge-cli-${FORGE_VERSION}-linux-arm64" ;;
+        Darwin-arm64)          asset="ps5-dump-forge-cli-${FORGE_VERSION}-macos-arm64" ;;
+        Darwin-x86_64)         asset="ps5-dump-forge-cli-${FORGE_VERSION}-macos-x86-64" ;;
+        *)
+            echo "Error: Unsupported platform for auto-download: ${os} ${arch}. Please set PS5_DUMP_FORGE manually." >&2
+            exit 1
+            ;;
+    esac
 
-    local download_url=""
-    local archive_name=""
-
-    if [[ "${os}" == "Darwin" ]]; then
-        archive_name="ps5-dump-forge-${version}-macos-universal.zip"
-        download_url="https://github.com/quer3q/ps5-dump-forge/releases/download/${tag}/${archive_name}"
-        echo "==> [ffpfsc] Downloading ${download_url} ..." >&2
-        curl -fSL "${download_url}" -o "${cache_dir}/${archive_name}"
-        unzip -q -o -j "${cache_dir}/${archive_name}" "*/ps5-dump-forge" -d "${cache_dir}"
-        rm -f "${cache_dir}/${archive_name}"
-    elif [[ "${os}" == "Linux" ]]; then
-        if [[ "${arch}" == "aarch64" || "${arch}" == "arm64" ]]; then
-            archive_name="ps5-dump-forge-${version}-linux-arm64.tar.gz"
-        else
-            archive_name="ps5-dump-forge-${version}-linux-x86-64.tar.gz"
-        fi
-        download_url="https://github.com/quer3q/ps5-dump-forge/releases/download/${tag}/${archive_name}"
-        echo "==> [ffpfsc] Downloading ${download_url} ..." >&2
-        curl -fSL "${download_url}" -o "${cache_dir}/${archive_name}"
-        tar -xzf "${cache_dir}/${archive_name}" -C "${cache_dir}" --wildcards '*/ps5-dump-forge' --strip-components=1
-        rm -f "${cache_dir}/${archive_name}"
-    else
-        echo "Error: Unsupported OS for auto-download: ${os}. Please set PS5_DUMP_FORGE manually." >&2
-        exit 1
-    fi
+    local download_url="https://github.com/quer3q/ps5-dump-forge/releases/download/v${FORGE_VERSION}/${asset}"
+    echo "==> [ffpfsc] Downloading ${download_url} ..." >&2
+    curl -fSL "${download_url}" -o "${cached_bin}"
 
     chmod +x "${cached_bin}"
     echo "${cached_bin}"
